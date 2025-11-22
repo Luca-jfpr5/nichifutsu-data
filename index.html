@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>日仏比較ダッシュボード — 日仏Consulting</title>
+  <meta name="description" content="日本とフランスの経済・教育・政治指標を比較するダッシュボード。World Bank APIを利用した時系列チャートとKPIカード。" />
+
+  <!-- ECharts CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+
+  <!-- Simple CSS : モダンで読みやすい見た目 -->
+  <style>
+    :root{
+      --bg:#0b1220;
+      --card:#0f1a2b;
+      --accent:#ff7a59;
+      --muted:#9fb0c7;
+      --glass: rgba(255,255,255,0.03);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family: Inter, "Noto Sans JP", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      background: linear-gradient(180deg,#071024 0%, #071c2e 70%);
+      color:#e8f0fb;
+      -webkit-font-smoothing:antialiased;
+      min-height:100vh;
+    }
+    .wrap{max-width:1200px;margin:0 auto;padding:28px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#ffb28f);display:flex;align-items:center;justify-content:center;color:#071024;font-weight:700}
+    h1{margin:0;font-size:20px}
+    .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    select, button, input[type="range"]{padding:10px;border-radius:8px;border:none;background:var(--card);color:inherit}
+    .panel{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:16px;border-radius:12px;margin-top:18px;box-shadow:0 8px 30px rgba(2,6,23,0.7)}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+    .kpi{padding:12px;border-radius:10px;background:transparent;border:1px solid rgba(255,255,255,0.03)}
+    #charts{display:grid;grid-template-columns:1fr 420px;gap:14px;margin-top:14px}
+    #mainChart{height:520px;border-radius:12px;background:transparent;padding:6px}
+    #side{display:flex;flex-direction:column;gap:12px}
+    .smallChart{height:160px;border-radius:10px}
+    .muted{color:var(--muted);font-size:13px}
+    footer{margin-top:28px;color:var(--muted);text-align:center;padding-bottom:30px}
+    @media(max-width:1100px){
+      #charts{grid-template-columns:1fr}
+      .grid{grid-template-columns:repeat(2,1fr)}
+    }
+    @media(max-width:720px){
+      .grid{grid-template-columns:1fr}
+      .controls{flex-direction:column;align-items:stretch}
+    }
+    .legendItem{display:flex;gap:8px;align-items:center}
+    .dot{width:12px;height:12px;border-radius:3px}
+    .note{font-size:13px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">日仏</div>
+        <div>
+          <h1>日仏Consulting — 日仏指標比較ダッシュボード</h1>
+          <div class="muted">World Bank / exchangerate.host を用いたブラウザ完結のデモ</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <label class="muted">左：国A</label>
+        <select id="countryA">
+          <option value="JP" selected>日本 (JPN)</option>
+          <option value="FR">フランス (FRA)</option>
+        </select>
+
+        <label class="muted">右：国B</label>
+        <select id="countryB">
+          <option value="FR" selected>フランス (FRA)</option>
+          <option value="JP">日本 (JPN)</option>
+        </select>
+
+        <label class="muted">指標</label>
+        <select id="indicator">
+          <!-- World Bank 指標コードを使用 -->
+          <option value="NY.GDP.MKTP.CD" selected>GDP (current US$)</option>
+          <option value="FP.CPI.TOTL.ZG">インフレ率 (CPI, annual %)</option>
+          <option value="SL.UEM.TOTL.ZS">失業率 (% of labor force)</option>
+          <option value="SE.TER.ENRR">高等教育入学率（gross）</option>
+          <option value="SP.POP.TOTL">総人口</option>
+          <option value="EG.USE.PCAP.KG.OE">エネルギー消費 per capita</option>
+        </select>
+
+        <label class="muted">期間(最小年)</label>
+        <input id="yearsRange" type="range" min="5" max="40" value="20" />
+        <div class="muted" id="yearsLabel">直近20年分を表示</div>
+
+        <button id="refreshBtn">更新 ▶</button>
+      </div>
+    </header>
+
+    <!-- KPIカード -->
+    <div class="panel grid" id="kpiPanel">
+      <div class="kpi" id="kpiA">
+        <div class="muted">国A（選択）</div>
+        <div style="font-weight:800;font-size:18px" id="kpiA_title">--</div>
+        <div class="muted" id="kpiA_value">--</div>
+      </div>
+      <div class="kpi" id="kpiB">
+        <div class="muted">国B（選択）</div>
+        <div style="font-weight:800;font-size:18px" id="kpiB_title">--</div>
+        <div class="muted" id="kpiB_value">--</div>
+      </div>
+      <div class="kpi" id="kpiDiff">
+        <div class="muted">変化（% または 比較）</div>
+        <div style="font-weight:800;font-size:18px" id="kpiDiff_title">--</div>
+        <div class="muted" id="kpiDiff_value">--</div>
+      </div>
+    </div>
+
+    <!-- メインチャートとサイド -->
+    <div id="charts">
+      <div id="mainChart" class="panel"></div>
+
+      <aside id="side">
+        <div class="panel" style="padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="muted">為替（参考）</div>
+              <div id="fxPair" style="font-weight:700">JPY / EUR</div>
+            </div>
+            <div>
+              <div class="muted">更新</div>
+              <div id="fxTime" class="muted">--</div>
+            </div>
+          </div>
+          <div id="fxChart" class="smallChart" style="margin-top:8px"></div>
+        </div>
+
+        <div class="panel" id="recentNotes">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div class="muted">データソース</div>
+            <div class="muted">World Bank / exchangerate.host</div>
+          </div>
+          <div class="note" style="margin-top:10px">
+            ブラウザから直接APIを叩いています。CORS制限がかかる場合は、簡易プロキシ（例：無料のRender/Heroku等）を挟んでください。安定運用時はサーバー側でキャッシュとAPIキー管理を行うのがおすすめです。
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <footer>
+      <div class="muted">© 日仏Consulting — デモ版。指標はWorld Bankのデータを使用しています。</div>
+    </footer>
+  </div>
+
+  <!-- JavaScript: ロジック全てここに書く（単一ファイル完結） -->
+  <script>
+  /****************************************************************
+   * 日仏比較ダッシュボード（単一ファイル）
+   * - World Bank API を用いた時系列取得（APIキー不要）
+   *   endpoint: https://api.worldbank.org/v2/country/{country}/indicator/{indicator}?format=json&per_page=60
+   * - 為替: https://api.exchangerate.host/latest
+   * - キャッシュ: localStorage（キーに年数/指標/国を含める）
+   * - 表示: ECharts（折れ線 + 指標の最新値カード）
+   *
+   * 注意:
+   * - 一部ブラウザでは World Bank のレスポンスがCORSで弾かれることがあります。
+   *   その場合はバックエンドプロキシ（軽量）を用意してください（例: Express, FastAPI）。
+   ****************************************************************/
+
+  // ユーティリティ
+  const $ = id => document.getElementById(id);
+
+  // DOM参照
+  const countryAEl = $('countryA');
+  const countryBEl = $('countryB');
+  const indicatorEl = $('indicator');
+  const yearsRangeEl = $('yearsRange');
+  const yearsLabelEl = $('yearsLabel');
+  const refreshBtn = $('refreshBtn');
+
+  const kpiA_title = $('kpiA_title'), kpiA_value = $('kpiA_value');
+  const kpiB_title = $('kpiB_title'), kpiB_value = $('kpiB_value');
+  const kpiDiff_title = $('kpiDiff_title'), kpiDiff_value = $('kpiDiff_value');
+
+  // ECharts インスタンス
+  const mainChartDom = document.getElementById('mainChart');
+  const mainChart = echarts.init(mainChartDom, null, {renderer: 'canvas'});
+  const fxChartDom = document.getElementById('fxChart');
+  const fxChart = echarts.init(fxChartDom);
+
+  // World Bank API helper
+  // country: ISO2 (JP, FR) or ISO3? World Bank accepts ISO2 (JP, FR).
+  // indicator: e.g., "NY.GDP.MKTP.CD"
+  async function fetchWorldBankSeries(country, indicator, perPage = 60) {
+    const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&per_page=${perPage}`;
+    // キャッシュキー
+    const cacheKey = `wb:${country}:${indicator}`;
+    // try local cache first (valid for 24h)
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) {
+      try {
+        const obj = JSON.parse(cached);
+        const age = Date.now() - obj._fetchedAt;
+        if (age < 1000 * 60 * 60 * 24) { // 24h
+          // console.log('use cache', cacheKey);
+          return obj.data;
+        }
+      } catch(e){}
+    }
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Network response not ok: ' + res.status);
+      const json = await res.json();
+      if (!Array.isArray(json) || json.length < 2) throw new Error('Unexpected World Bank response');
+      const data = json[1].filter(d => d.value !== null).map(d => ({ date: d.date, value: d.value }));
+      // store
+      localStorage.setItem(cacheKey, JSON.stringify({ _fetchedAt: Date.now(), data }));
+      return data;
+    } catch (err) {
+      console.error('fetchWorldBankSeries error', err);
+      throw err;
+    }
+  }
+
+  // 為替（exchangerate.host） - JPY ↔ EUR 時系列は別APIが必要。ここでは latest を参考に表示。
+  async function fetchFXLatest() {
+    try {
+      const res = await fetch('https://api.exchangerate.host/latest?base=JPY&symbols=EUR,USD');
+      if (!res.ok) throw new Error('FX fetch failed');
+      const json = await res.json();
+      return { time: json.date, rates: json.rates };
+    } catch (err) {
+      console.error('fetchFXLatest error', err);
+      return null;
+    }
+  }
+
+  // データ整形: WorldBankは降順(最新→古)で返ることが多いので昇順にする
+  function prepareSeries(raw, years) {
+    // raw: [{date:'2020', value:123}, ...]
+    const sorted = raw.slice().sort((a,b) => (+a.date) - (+b.date));
+    // take last 'years' entries
+    const slice = sorted.slice(-years);
+    const yearsArr = slice.map(d => d.date);
+    const vals = slice.map(d => d.value === null ? null : +d.value);
+    return { years: yearsArr, values: vals };
+  }
+
+  // KPI表示: 最新値と前年比(可能なら)
+  function renderKPIs(indicator, dataA, dataB) {
+    // dataA, dataB are raw arrays from WB (unsorted). find latest numeric value
+    function latestVal(raw){
+      for (let i=0;i<raw.length;i++){
+        if (raw[i] && raw[i].value != null) return { year: raw[i].date, value: raw[i].value };
+      }
+      return null;
+    }
+    const latestA = latestVal(dataA);
+    const latestB = latestVal(dataB);
+    kpiA_title.textContent = countryAEl.options[countryAEl.selectedIndex].text;
+    kpiB_title.textContent = countryBEl.options[countryBEl.selectedIndex].text;
+
+    if (latestA) {
+      kpiA_value.textContent = `${formatNumber(latestA.value)} （${latestA.year}）`;
+    } else { kpiA_value.textContent = 'データなし'; }
+    if (latestB) {
+      kpiB_value.textContent = `${formatNumber(latestB.value)} （${latestB.year}）`;
+    } else { kpiB_value.textContent = 'データなし'; }
+
+    // 差分（単純比較: B - A）
+    if (latestA && latestB) {
+      let diff = latestB.value - latestA.value;
+      let pct = (diff / Math.abs(latestA.value)) * 100;
+      kpiDiff_title.textContent = `${indicatorEl.selectedOptions[0].text}`;
+      kpiDiff_value.textContent = `${formatNumber(diff)} （差） / ${pct.toFixed(2)}%`;
+    } else {
+      kpiDiff_title.textContent = '--';
+      kpiDiff_value.textContent = '--';
+    }
+  }
+
+  function formatNumber(n){
+    if (n === null || n === undefined) return '--';
+    // large numbers -> compact
+    if (Math.abs(n) >= 1e12) return (n/1e12).toFixed(2) + ' T';
+    if (Math.abs(n) >= 1e9) return (n/1e9).toFixed(2) + ' B';
+    if (Math.abs(n) >= 1e6) return (n/1e6).toFixed(2) + ' M';
+    return Number(n).toLocaleString();
+  }
+
+  // メインチャート描画
+  function drawMainChart(years, seriesA, seriesB, opts = {}) {
+    const option = {
+      color: [ '#ff7a59', '#5ec8ff' ],
+      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+      legend: { data: [countryAEl.selectedOptions[0].text, countryBEl.selectedOptions[0].text] },
+      grid: { left: '6%', right: '6%', top: '12%', bottom: '8%' },
+      xAxis: { type: 'category', data: years, boundaryGap: false },
+      yAxis: { type: 'value', name: opts.yName || '' },
+      series: [
+        { name: countryAEl.selectedOptions[0].text, type: 'line', data: seriesA, smooth: true, symbol: 'circle', symbolSize:8 },
+        { name: countryBEl.selectedOptions[0].text, type: 'line', data: seriesB, smooth: true, symbol: 'circle', symbolSize:8 }
+      ]
+    };
+    mainChart.setOption(option, { notMerge: true });
+  }
+
+  // 為替チャート（簡易: 固定期間ダミー） - exchangerate.host は時系列APIありがあるがCORSなどの問題で省略し、ここでは最新値表示＋ダミー時系列でビジュアル化
+  function drawFXChart(latest) {
+    if (!latest) {
+      fxChart.clear();
+      fxChart.setOption({ title: { text: 'FX取得エラー' } });
+      return;
+    }
+    const val = latest.rates.EUR;
+    $('fxPair').textContent = `1 JPY = ${val} EUR (参考)`;
+    $('fxTime').textContent = latest.time;
+
+    // ダミー時系列（ここでは直近7日のランダム近似を表示。実運用なら時系列APIを入れる）
+    const now = new Date();
+    const dates = [];
+    const yvals = [];
+    for (let i=7;i>=0;i--){
+      const d = new Date(now.getTime() - i*24*3600*1000);
+      const label = d.toISOString().slice(0,10);
+      dates.push(label);
+      // create small variation around current value
+      yvals.push((val * (0.99 + Math.random()*0.02)).toFixed(4));
+    }
+    fxChart.setOption({
+      tooltip:{ trigger:'axis'},
+      xAxis:{ type:'category', data: dates, boundaryGap:false },
+      yAxis:{ type:'value' },
+      series:[{ name:'JPY→EUR', type:'line', data:yvals, smooth:true }]
+    });
+  }
+
+  // メイン処理: 指標更新
+  async function updateDashboard() {
+    const countryA = countryAEl.value;
+    const countryB = countryBEl.value;
+    const indicator = indicatorEl.value;
+    const years = parseInt(yearsRangeEl.value,10);
+
+    yearsLabelEl.textContent = `直近 ${years} 年分を表示`;
+
+    // UI反映: 読み込み中
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = '読み込み中...';
+
+    try {
+      // 並列でWorld Bankを叩く
+      const [rawA, rawB, fx] = await Promise.allSettled([
+        fetchWorldBankSeries(countryA, indicator, 200),
+        fetchWorldBankSeries(countryB, indicator, 200),
+        fetchFXLatest()
+      ]);
+
+      if (rawA.status !== 'fulfilled') throw new Error('国Aデータ取得失敗: ' + rawA.reason);
+      if (rawB.status !== 'fulfilled') throw new Error('国Bデータ取得失敗: ' + rawB.reason);
+
+      const dataA = rawA.value;
+      const dataB = rawB.value;
+
+      // World Bank は latest→older の順かもしれない。prepareSeriesで昇順・切り取り
+      const pA = prepareSeries(dataA, years);
+      const pB = prepareSeries(dataB, years);
+
+      // KPI
+      renderKPIs(indicator, dataA, dataB);
+
+      // Y軸ラベル（指標により単位を推測する）
+      let yName = '';
+      if (indicator === 'NY.GDP.MKTP.CD') yName = 'GDP (USD)';
+      else if (indicator === 'SP.POP.TOTL') yName = '人数';
+      else if (indicator === 'SL.UEM.TOTL.ZS') yName = '失業率 (%)';
+      else if (indicator === 'FP.CPI.TOTL.ZG') yName = '前年比 (%)';
+      else yName = '';
+
+      drawMainChart(pA.years, pA.values, pB.values, { yName });
+
+      if (fx.status === 'fulfilled') drawFXChart(fx.value);
+      else drawFXChart(null);
+
+    } catch (err) {
+      console.error(err);
+      alert('データ取得中にエラーが発生しました。コンソールを確認してください。\n(一部APIはブラウザからのCORS制限で取得できない場合があります。)');
+    } finally {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = '更新 ▶';
+    }
+  }
+
+  // 初期表示
+  updateDashboard();
+
+  // イベント
+  refreshBtn.addEventListener('click', updateDashboard);
+  indicatorEl.addEventListener('change', updateDashboard);
+  countryAEl.addEventListener('change', updateDashboard);
+  countryBEl.addEventListener('change', updateDashboard);
+  yearsRangeEl.addEventListener('input', () => {
+    yearsLabelEl.textContent = `直近 ${yearsRangeEl.value} 年分を表示`;
+  });
+
+  // 最低限のレスポンシブ対応：ウィンドウサイズ変更でチャートリサイズ
+  window.addEventListener('resize', () => {
+    mainChart.resize();
+    fxChart.resize();
+  });
+
+  </script>
+</body>
+</html>
